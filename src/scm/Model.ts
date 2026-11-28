@@ -15,6 +15,7 @@ import {
     ConfigAccessor,
     configAccessor,
     FileShelveMode,
+    ScmFileChangesBase,
 } from "../ConfigService";
 import * as PerforceUri from "../PerforceUri";
 import { Display, ActiveStatusEvent, ActiveEditorStatus } from "../Display";
@@ -101,6 +102,10 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
         { description: string; group: ResourceGroup }
     >();
     private _openResourcesByPath = new Map<string, Resource>();
+    /**
+     * Depot paths that have a shelved revision, grouped by changelist
+     */
+    private _shelvedPathsByChange = new Map<string, Set<string>>();
     /**
      * The set of local paths we are known NOT to have #have revisions of.
      * Cleared on refresh
@@ -1129,11 +1134,19 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
             return;
         }
 
+        const showShelvedBase =
+            this._config.scmFileChangesBase === ScmFileChangesBase.SHELVED;
         const [pendingChanges, shelvedChanges] = await Promise.all([
             this.getChanges(),
             this.getChanges(p4.ChangelistStatus.SHELVED),
         ]);
-        const shelvedPromise = this.getAllShelvedResources(shelvedChanges);
+        // When showing the shelved base we need the list of shelved files even if
+        // they are hidden from the SCM view, so that we can work out which local
+        // files actually have a shelved counterpart.
+        const shelvedPromise = this.getAllShelvedResources(
+            shelvedChanges,
+            showShelvedBase
+        );
 
         // query all pending changelists (including the default changelist) for open files
         const defaultChange: ChangeInfo = {
@@ -1152,10 +1165,75 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
             shelvedPromise,
             openPromise,
         ]);
-        this.createResourceGroups(pendingChanges, shelvedResources.concat(openResources));
+
+        const shelvedPathsByChange = this.getShelvedPathsByChange(shelvedResources);
+        let resources: Resource[];
+        if (showShelvedBase) {
+            resources = await this.getOpenResourcesChangedSinceShelved(
+                openResources,
+                shelvedPathsByChange
+            );
+        } else {
+            resources = shelvedResources.concat(openResources);
+        }
+        // Set this before creating the groups so that the SCM view can determine
+        // the right click command if it renders while the groups are being updated.
+        this._shelvedPathsByChange = shelvedPathsByChange;
+        this.createResourceGroups(pendingChanges, resources, openResources);
+        this._shelvedPathsByChange = shelvedPathsByChange;
 
         this._refreshInProgress = false;
         this._onDidChange.fire();
+    }
+
+    private getShelvedPathsByChange(shelvedResources: Resource[]) {
+        const result = new Map<string, Set<string>>();
+        for (const resource of shelvedResources) {
+            let paths = result.get(resource.change);
+            if (!paths) {
+                paths = new Set<string>();
+                result.set(resource.change, paths);
+            }
+            paths.add(resource.depotPath);
+        }
+        return result;
+    }
+
+    /**
+     * Determines whether the given (non-shelved) resource has a shelved revision
+     * in its changelist.
+     */
+    public hasShelvedVersion(resource: Resource): boolean {
+        return (
+            this._shelvedPathsByChange.get(resource.change)?.has(resource.depotPath) ??
+            false
+        );
+    }
+
+    /**
+     * Filters the open resources down to those that differ from the shelved
+     * revision in their changelist. Files without a shelved counterpart are
+     * excluded.
+     */
+    private async getOpenResourcesChangedSinceShelved(
+        openResources: Resource[],
+        shelvedPathsByChange: Map<string, Set<string>>
+    ): Promise<Resource[]> {
+        const promises = [...shelvedPathsByChange].map(async ([change, shelvedPaths]) => {
+            const candidates = openResources.filter(
+                (resource) =>
+                    resource.change === change && shelvedPaths.has(resource.depotPath)
+            );
+            if (candidates.length === 0) {
+                return [];
+            }
+            const differing = await p4.getFilesDifferentFromShelved(this._workspaceUri, {
+                chnum: change,
+                depotPaths: candidates.map((resource) => resource.depotPath),
+            });
+            return candidates.filter((resource) => differing.has(resource.depotPath));
+        });
+        return (await Promise.all(promises)).flat();
     }
 
     private makeResourceForOpenFile(fstatInfo: FstatInfo): Resource | undefined {
@@ -1216,7 +1294,11 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
     }
 
     private shouldDisplayChangelist(resourceStates: Resource[]) {
-        if (this._config.hideEmptyChangelists && resourceStates.length < 1) {
+        if (
+            (this._config.hideEmptyChangelists ||
+                this._config.scmFileChangesBase === ScmFileChangesBase.SHELVED) &&
+            resourceStates.length < 1
+        ) {
             return false;
         }
         if (this._config.hideNonWorkspaceFiles === HideNonWorkspace.HIDE_CHANGELISTS) {
@@ -1281,7 +1363,11 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
         });
     }
 
-    private createResourceGroups(changelists: ChangeInfo[], resources: Resource[]) {
+    private createResourceGroups(
+        changelists: ChangeInfo[],
+        resources: Resource[],
+        allOpenResources: Resource[] = resources
+    ) {
         if (!this._sourceControl) {
             throw new Error("Source control not initialised");
         }
@@ -1292,20 +1378,27 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
             this.clean();
         }
 
-        if (!this._defaultGroup) {
-            this._defaultGroup = this._sourceControl.createResourceGroup(
-                "default",
-                "Default Changelist"
-            ) as ResourceGroup;
-            this._defaultGroup.isDefault = true;
-            this._defaultGroup.model = this;
-            this._defaultGroup.chnum = "default";
-        }
+        if (this._config.scmFileChangesBase === ScmFileChangesBase.SHELVED) {
+            // The default changelist cannot be shelved, so there is nothing to show
+            // when displaying workspace changes against the shelf.
+            this._defaultGroup?.dispose();
+            this._defaultGroup = undefined;
+        } else {
+            if (!this._defaultGroup) {
+                this._defaultGroup = this._sourceControl.createResourceGroup(
+                    "default",
+                    "Default Changelist"
+                ) as ResourceGroup;
+                this._defaultGroup.isDefault = true;
+                this._defaultGroup.model = this;
+                this._defaultGroup.chnum = "default";
+            }
 
-        this._defaultGroup.resourceStates = resources.filter(
-            (resource): resource is Resource =>
-                !!resource && resource.change === "default"
-        );
+            this._defaultGroup.resourceStates = resources.filter(
+                (resource): resource is Resource =>
+                    !!resource && resource.change === "default"
+            );
+        }
 
         const arranged = this.arrangeResourcesByChangelist(changelists, resources);
 
@@ -1324,7 +1417,9 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
         // clear out any old groups that we didn't create or re-use above
         this.disposeUnusedGroups(groups);
 
-        resources.forEach((resource) => {
+        // Keep track of all open resources, even ones hidden from the SCM view,
+        // so editor decorations and open-file lookups keep working.
+        allOpenResources.forEach((resource) => {
             if (!resource.isShelved && resource.underlyingUri) {
                 this._openResourcesByPath.set(resource.underlyingUri.fsPath, resource);
             }
@@ -1363,8 +1458,11 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
         return changelists;
     }
 
-    private async getAllShelvedResources(changes: ChangeInfo[]): Promise<Resource[]> {
-        if (this._config.hideShelvedFiles || changes.length === 0) {
+    private async getAllShelvedResources(
+        changes: ChangeInfo[],
+        force = false
+    ): Promise<Resource[]> {
+        if ((this._config.hideShelvedFiles && !force) || changes.length === 0) {
             return [];
         }
         const depotPaths = ["//" + this._clientName + "/..."];

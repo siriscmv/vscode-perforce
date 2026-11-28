@@ -1,6 +1,7 @@
 export * from "./commands/describe";
 export * from "./commands/annotate";
 export * from "./commands/changeSpec";
+export * from "./commands/diff";
 export * from "./commands/fstat";
 export * from "./commands/opened";
 export * from "./commands/basicOps";

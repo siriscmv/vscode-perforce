@@ -575,6 +575,8 @@ const settingsRequiringRestart = [
     "perforce.bottleneck.maxConcurrent",
 ];
 
+const settingsRequiringFullRefresh = ["perforce.scmFileChangesBase"];
+
 const settingsRequiringRefresh = [
     "perforce.hideEmptyChangelists",
     "perforce.hideNonWorkspaceFiles",
@@ -619,6 +621,12 @@ function onDidChangeConfiguration(event: vscode.ConfigurationChangeEvent) {
             true
         );
     }
+    checkSettings(
+        event,
+        settingsRequiringFullRefresh,
+        () => PerforceSCMProvider.RefreshAll(true),
+        true
+    );
     checkSettings(
         event,
         settingsRequiringRefresh,

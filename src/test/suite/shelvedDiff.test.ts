@@ -1,0 +1,52 @@
+import { expect } from "chai";
+import * as sinon from "sinon";
+import * as vscode from "vscode";
+import { PerforceService } from "../../PerforceService";
+import { getFilesDifferentFromShelved } from "../../api/commands/diff";
+
+describe("getFilesDifferentFromShelved (integration)", () => {
+    afterEach(() => {
+        sinon.restore();
+    });
+
+    it("Returns only the paths reported by p4 diff", async () => {
+        const execute = sinon
+            .stub(PerforceService, "execute")
+            .callsFake((_resource, _command, callback) => {
+                setImmediate(() => {
+                    callback(null, "//depot/testArea/a.txt#2 - /workspace/a.txt\n", "");
+                });
+            });
+
+        const result = await getFilesDifferentFromShelved(vscode.Uri.file("/tmp"), {
+            chnum: "10",
+            depotPaths: ["//depot/testArea/a.txt", "//depot/testArea/b.txt"],
+        });
+
+        expect([...result]).to.deep.equal(["//depot/testArea/a.txt"]);
+        expect(execute.lastCall.args[1]).to.equal("diff");
+        expect(execute.lastCall.args[3]).to.deep.equal([
+            "-sa",
+            "-t",
+            "//depot/testArea/a.txt@=10",
+            "//depot/testArea/b.txt@=10",
+        ]);
+    });
+
+    it("Returns all paths if the diff command fails", async () => {
+        sinon
+            .stub(PerforceService, "execute")
+            .callsFake((_resource, _command, callback) => {
+                setImmediate(() => {
+                    callback(new Error("command failed"), "", "");
+                });
+            });
+
+        const result = await getFilesDifferentFromShelved(vscode.Uri.file("/tmp"), {
+            chnum: "10",
+            depotPaths: ["//depot/a", "//depot/b"],
+        });
+
+        expect([...result]).to.have.members(["//depot/a", "//depot/b"]);
+    });
+});

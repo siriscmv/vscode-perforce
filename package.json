@@ -312,6 +312,19 @@
                     "default": true,
                     "description": "Open file changes when selected in SCM Explorer"
                 },
+                "perforce.scmFileChangesBase": {
+                    "type": "string",
+                    "enum": [
+                        "have",
+                        "shelved"
+                    ],
+                    "enumDescriptions": [
+                        "Diff workspace changes against the revision you last synced (default)",
+                        "Only show workspace files that differ from the shelved revision in their changelist, and diff them against that shelved revision"
+                    ],
+                    "default": "have",
+                    "description": "Controls which revision workspace files in the Source Control view are compared against"
+                },
                 "perforce.maxFilePerCommand": {
                     "type": "number",
                     "minimum": 1,
@@ -676,6 +689,12 @@
                 "command": "perforce.openResourcevShelved",
                 "title": "Open workspace vs shelved changes",
                 "category": "Perforce"
+            },
+            {
+                "command": "perforce.chooseScmFileChangesBase",
+                "title": "Select diff base for SCM files...",
+                "category": "Perforce",
+                "icon": "$(arrow-swap)"
             },
             {
                 "command": "perforce.openFile",
@@ -1221,6 +1240,11 @@
                 }
             ],
             "scm/title": [
+                {
+                    "command": "perforce.chooseScmFileChangesBase",
+                    "group": "navigation@0",
+                    "when": "scmProvider == perforce && config.perforce.scmFileChanges"
+                },
                 {
                     "command": "perforce.Sync",
                     "group": "navigation@1",

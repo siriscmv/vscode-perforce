@@ -83,6 +83,7 @@ export class StubPerforceModel {
     public getFixedJobs: sinon.SinonStub<any>;
     public getFstatInfoMapped: sinon.SinonStub<any>;
     public getFstatInfo: sinon.SinonStub<any>;
+    public getFilesDifferentFromShelved: sinon.SinonStub<any>;
     public getInfo: sinon.SinonStub<any>;
     public getOpenedFiles: sinon.SinonStub<any>;
     public getShelvedFiles: sinon.SinonStub<any>;
@@ -123,6 +124,9 @@ export class StubPerforceModel {
         this.getFstatInfo = sinon
             .stub(p4, "getFstatInfo")
             .callsFake(this.resolveFstat.bind(this));
+        this.getFilesDifferentFromShelved = sinon
+            .stub(p4, "getFilesDifferentFromShelved")
+            .callsFake(this.resolveShelvedDiff.bind(this));
         this.getInfo = sinon.stub(p4, "getInfo").callsFake(makeDefaultInfo);
         this.getOpenedFiles = sinon
             .stub(p4, "getOpenedFiles")
@@ -314,6 +318,15 @@ export class StubPerforceModel {
         );
         return Promise.resolve(files);
         //return Promise.reject("implement me");
+    }
+
+    resolveShelvedDiff(
+        _resource: vscode.Uri,
+        options: p4.ShelvedDiffOptions
+    ): Promise<Set<string>> {
+        // By default, assume every file differs from its shelved revision.
+        // Individual tests can override this to simulate unchanged files.
+        return Promise.resolve(new Set(options.depotPaths));
     }
 
     resolveFstat(_resource: vscode.Uri, options: p4.FstatOptions): Promise<FstatInfo[]> {

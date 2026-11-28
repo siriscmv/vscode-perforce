@@ -17,7 +17,7 @@ import { Resource } from "./scm/Resource";
 import { Status } from "./scm/Status";
 import { mapEvent } from "./Utils";
 import { FileType } from "./scm/FileTypes";
-import { configAccessor, SyncMode } from "./ConfigService";
+import { configAccessor, ScmFileChangesBase, SyncMode } from "./ConfigService";
 import * as DiffProvider from "./DiffProvider";
 import * as PerforceUri from "./PerforceUri";
 import { ClientRoot } from "./extension";
@@ -298,6 +298,10 @@ export class PerforceSCMProvider {
         commands.registerCommand(
             "perforce.openResourcevShelved",
             PerforceSCMProvider.OpenvShelved.bind(this)
+        );
+        commands.registerCommand(
+            "perforce.chooseScmFileChangesBase",
+            PerforceSCMProvider.ChooseScmFileChangesBase.bind(this)
         );
         commands.registerCommand(
             "perforce.submitDefault",
@@ -581,6 +585,38 @@ export class PerforceSCMProvider {
         await Promise.all(promises);
     }
 
+    public static async ChooseScmFileChangesBase() {
+        const current = configAccessor.scmFileChangesBase;
+        const options = [
+            {
+                label: "Have revision",
+                description:
+                    "Diff workspace changes against the revision you last synced",
+                value: ScmFileChangesBase.HAVE,
+            },
+            {
+                label: "Shelved revision",
+                description:
+                    "Show only workspace files that differ from the shelved revision, and diff against the shelf",
+                value: ScmFileChangesBase.SHELVED,
+            },
+        ];
+        const items = options.map((option) => ({
+            ...option,
+            description:
+                (option.value === current ? "$(check) " : "") + option.description,
+        }));
+        const chosen = await window.showQuickPick(items, {
+            placeHolder: "Diff base for files in the Source Control view",
+            matchOnDescription: true,
+        });
+        if (!chosen) {
+            return;
+        }
+        configAccessor.scmFileChangesBase = chosen.value;
+        await PerforceSCMProvider.RefreshAll(true);
+    }
+
     public static Sync(sourceControl: SourceControl) {
         const perforceProvider = PerforceSCMProvider.GetInstance(sourceControl);
         if (perforceProvider) {
@@ -599,9 +635,11 @@ export class PerforceSCMProvider {
         await perforceProvider?._model.RefreshPolitely(fullRefresh);
     }
 
-    public static async RefreshAll() {
+    public static async RefreshAll(fullRefresh = false) {
         const promises = PerforceSCMProvider.instances.map((provider) =>
-            provider._model.Refresh()
+            fullRefresh
+                ? provider._model.RefreshPolitely(true)
+                : provider._model.Refresh()
         );
         await Promise.all(promises);
     }

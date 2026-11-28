@@ -13,7 +13,12 @@ import * as PerforceUri from "../../PerforceUri";
 import { Resource } from "../../scm/Resource";
 import { Status } from "../../scm/Status";
 import p4Commands from "../helpers/p4Commands";
-import { HideNonWorkspace, configAccessor, FileShelveMode } from "../../ConfigService";
+import {
+    HideNonWorkspace,
+    configAccessor,
+    FileShelveMode,
+    ScmFileChangesBase,
+} from "../../ConfigService";
 import { StubPerforceModel, stubExecute, StubFile } from "../helpers/StubPerforceModel";
 
 import {
@@ -404,6 +409,124 @@ describe("Model & ScmProvider modules (integration)", () => {
             expect(instance.resources[2].resourceStates.slice(1)).to.be.resources([
                 basicFiles.delete(),
             ]);
+        });
+        it("Shows only files that differ from the shelved revision", async () => {
+            sinon
+                .stub(configAccessor, "scmFileChangesBase")
+                .get(() => ScmFileChangesBase.SHELVED);
+            stubModel.getFilesDifferentFromShelved.resolves(
+                new Set([basicFiles.shelveEdit().depotPath])
+            );
+            stubModel.changelists = [
+                {
+                    chnum: "10",
+                    description: "shelved base changelist",
+                    files: [basicFiles.edit(), basicFiles.add()],
+                    shelvedFiles: [basicFiles.shelveEdit()],
+                },
+            ];
+
+            await instance.Initialize();
+
+            expect(stubModel.getFilesDifferentFromShelved).to.have.been.calledWithMatch(
+                {},
+                {
+                    chnum: "10",
+                    depotPaths: [basicFiles.shelveEdit().depotPath],
+                }
+            );
+
+            // The default changelist has no shelf, so it is hidden
+            expect(instance.resources).to.have.lengthOf(1);
+            expect(instance.resources[0].id).to.equal("pending:10");
+            expect(instance.resources[0].label).to.equal("#10: shelved base changelist");
+            expect(instance.resources[0].resourceStates).to.be.resources([
+                basicFiles.edit(),
+            ]);
+        });
+        it("Hides files that match the shelved revision", async () => {
+            sinon
+                .stub(configAccessor, "scmFileChangesBase")
+                .get(() => ScmFileChangesBase.SHELVED);
+            stubModel.getFilesDifferentFromShelved.resolves(new Set());
+            stubModel.changelists = [
+                {
+                    chnum: "11",
+                    description: "unchanged since shelf",
+                    files: [basicFiles.edit()],
+                    shelvedFiles: [basicFiles.shelveEdit()],
+                },
+            ];
+
+            await instance.Initialize();
+
+            expect(instance.resources).to.have.lengthOf(0);
+        });
+        it("Hides files without a shelved counterpart in shelved base mode", async () => {
+            sinon
+                .stub(configAccessor, "scmFileChangesBase")
+                .get(() => ScmFileChangesBase.SHELVED);
+            stubModel.changelists = [
+                {
+                    chnum: "12",
+                    description: "local only changes",
+                    files: [basicFiles.edit(), basicFiles.add()],
+                    shelvedFiles: [],
+                },
+            ];
+
+            await instance.Initialize();
+
+            expect(stubModel.getFilesDifferentFromShelved).not.to.have.been.called;
+            expect(instance.resources).to.have.lengthOf(0);
+        });
+        it("Uses the shelved diff command when shelved base mode is active", async () => {
+            const base = {
+                value: ScmFileChangesBase.HAVE,
+            };
+            sinon.stub(configAccessor, "scmFileChangesBase").get(() => base.value);
+            stubModel.changelists = [
+                {
+                    chnum: "13",
+                    description: "shelved changelist",
+                    files: [basicFiles.edit()],
+                    shelvedFiles: [basicFiles.shelveEdit()],
+                },
+                {
+                    chnum: "14",
+                    description: "no shelf changelist",
+                    files: [basicFiles.add()],
+                },
+            ];
+
+            await instance.Initialize();
+
+            const withShelfGroup = instance.resources.find(
+                (group) => group.id === "pending:13"
+            );
+            const withoutShelfGroup = instance.resources.find(
+                (group) => group.id === "pending:14"
+            );
+            if (!withShelfGroup || !withoutShelfGroup) {
+                throw new Error("Expected changelist groups not found");
+            }
+            const withShelf = findResourceForFile(
+                withShelfGroup,
+                basicFiles.edit()
+            ) as Resource;
+            const withoutShelf = findResourceForFile(
+                withoutShelfGroup,
+                basicFiles.add()
+            ) as Resource;
+
+            // Have base -> normal diff command for both
+            expect(withShelf.command.command).to.equal("perforce.openResource");
+            expect(withoutShelf.command.command).to.equal("perforce.openResource");
+
+            // Shelved base -> only files with a shelved counterpart use the shelf diff
+            base.value = ScmFileChangesBase.SHELVED;
+            expect(withShelf.command.command).to.equal("perforce.openResourcevShelved");
+            expect(withoutShelf.command.command).to.equal("perforce.openResource");
         });
         it("Includes new files open for shelve and not in the workspace", async () => {
             stubModel.changelists = [

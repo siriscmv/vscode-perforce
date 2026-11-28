@@ -18,6 +18,11 @@ export enum SyncMode {
     WORKSPACE_ONLY,
 }
 
+export enum ScmFileChangesBase {
+    HAVE,
+    SHELVED,
+}
+
 export class ConfigAccessor {
     constructor() {
         /**/
@@ -77,6 +82,23 @@ export class ConfigAccessor {
 
     public get hideShelvedFiles(): boolean {
         return this.getConfigItem("hideShelvedFiles") ?? false;
+    }
+
+    public get scmFileChanges(): boolean {
+        return this.getConfigItem("scmFileChanges") ?? true;
+    }
+
+    public get scmFileChangesBase(): ScmFileChangesBase {
+        return this.getConfigItem("scmFileChangesBase") === "shelved"
+            ? ScmFileChangesBase.SHELVED
+            : ScmFileChangesBase.HAVE;
+    }
+
+    public set scmFileChangesBase(base: ScmFileChangesBase) {
+        this.setConfigItemGlobally(
+            "scmFileChangesBase",
+            base === ScmFileChangesBase.SHELVED ? "shelved" : "have"
+        );
     }
 
     public get maxFilePerCommand(): number {

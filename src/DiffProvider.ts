@@ -325,8 +325,14 @@ function getLeftResource(
             case Status.ADD:
             case Status.EDIT:
             case Status.INTEGRATE:
+            case Status.IMPORT:
+            case Status.LOCK:
             case Status.MOVE_ADD:
             case Status.BRANCH:
+            case Status.DELETE:
+            case Status.ARCHIVE:
+            case Status.PURGE:
+            case Status.MOVE_DELETE:
                 const leftUri = PerforceUri.fromUriWithRevision(
                     resource.openUri,
                     "@=" + resource.change // still need to specify because the resource could be either the open or workspace file
@@ -335,8 +341,6 @@ function getLeftResource(
                     title: PerforceUri.basenameWithRev(leftUri, "@=" + resource.change),
                     uri: leftUri,
                 };
-            case Status.DELETE:
-            case Status.MOVE_DELETE:
         }
     } else {
         const emptyDoc = PerforceUri.emptyFileUri();
@@ -385,16 +389,36 @@ function getRightResource(resource: Resource, diffType: DiffType): Uri | undefin
                 return resource.openUri;
         }
     } else {
+        // When diffing against the shelf, check the workspace file actually exists:
+        // a missing file should show as a deletion rather than as a missing document.
         const exists =
-            !resource.isShelved ||
-            (resource.underlyingUri && fs.existsSync(resource.underlyingUri.fsPath));
+            diffType === DiffType.WORKSPACE_V_SHELVE
+                ? !!resource.underlyingUri && fs.existsSync(resource.underlyingUri.fsPath)
+                : !resource.isShelved ||
+                  (!!resource.underlyingUri &&
+                      fs.existsSync(resource.underlyingUri.fsPath));
         switch (resource.status) {
             case Status.ADD:
             case Status.EDIT:
             case Status.MOVE_ADD:
             case Status.INTEGRATE:
+            case Status.IMPORT:
+            case Status.LOCK:
             case Status.BRANCH:
                 return exists ? resource.underlyingUri ?? emptyDoc : emptyDoc;
+            case Status.DELETE:
+            case Status.ARCHIVE:
+            case Status.PURGE:
+            case Status.MOVE_DELETE:
+                // Only diff deletions against the shelf. For the regular depot
+                // diff, keep the existing behaviour of showing the depot version.
+                if (diffType === DiffType.WORKSPACE_V_SHELVE) {
+                    return resource.underlyingUri &&
+                        fs.existsSync(resource.underlyingUri.fsPath)
+                        ? resource.underlyingUri
+                        : emptyDoc;
+                }
+                return undefined;
         }
     }
 }

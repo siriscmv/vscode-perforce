@@ -357,6 +357,7 @@ You can specify how you want the extension to activate by setting the parameter 
 |`perforce.changelistSearch.maxResults` | `number` | The maximum number of results to show in the changelist search
 |`perforce.changelistOrder`         |`string`   |Specifies the direction of the changelist sorting (`descending`,`ascending`)
 |`perforce.scmFileChanges`          |`boolean`  |Open file changes when selected in SCM Explorer
+|`perforce.scmFileChangesBase`      |`enum`     |Diff base for workspace files in the SCM Explorer (`have`,`shelved`). With `shelved`, only files that differ from their shelved revision are shown, and clicking them diffs against the shelf
 |`perforce.ignoredChangelistPrefix` |`string`   |Specifies the prefix of the changelists to be ignored.
 |`perforce.hideNonWorkspaceFiles`   |`enum`     |Controls how files outside of the current VS Code workspace are shown in the SCM Provider
 |`perforce.syncMode`                |`enum`     |Controls whether to sync the whole perforce client or just the VS code workspace when using the default sync command

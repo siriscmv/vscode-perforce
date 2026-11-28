@@ -3,7 +3,6 @@ import {
     SourceControlResourceState,
     SourceControlResourceDecorations,
     Uri,
-    workspace,
 } from "vscode";
 import { DecorationProvider } from "./DecorationProvider";
 import { GetStatuses, Status } from "./Status";
@@ -11,6 +10,7 @@ import { IFileType, GetFileType } from "./FileTypes";
 import { Model, FstatInfo } from "./Model";
 import * as PerforceUri from "../PerforceUri";
 import { isTruthy } from "../TsUtils";
+import { configAccessor, ScmFileChangesBase } from "../ConfigService";
 
 /**
  * An SCM resource represents a state of an underlying workspace resource
@@ -139,9 +139,18 @@ export class Resource implements SourceControlResourceState {
     }
 
     get command(): Command {
-        const command = workspace.getConfiguration("perforce").get("scmFileChanges")
-            ? "perforce.openResource"
-            : "perforce.openFile";
+        let command: string;
+        if (!configAccessor.scmFileChanges) {
+            command = "perforce.openFile";
+        } else if (
+            !this.isShelved &&
+            configAccessor.scmFileChangesBase === ScmFileChangesBase.SHELVED &&
+            this.model.hasShelvedVersion(this)
+        ) {
+            command = "perforce.openResourcevShelved";
+        } else {
+            command = "perforce.openResource";
+        }
         return {
             title: "Open",
             command,
