@@ -9,18 +9,27 @@ describe("getFilesDifferentFromShelved (integration)", () => {
         sinon.restore();
     });
 
-    it("Returns only the paths reported by p4 diff", async () => {
+    it("Maps local paths from p4 diff back to depot paths", async () => {
         const execute = sinon
             .stub(PerforceService, "execute")
             .callsFake((_resource, _command, callback) => {
                 setImmediate(() => {
-                    callback(null, "//depot/testArea/a.txt#2 - /workspace/a.txt\n", "");
+                    callback(null, "/workspace/a.txt\n", "");
                 });
             });
 
         const result = await getFilesDifferentFromShelved(vscode.Uri.file("/tmp"), {
             chnum: "10",
-            depotPaths: ["//depot/testArea/a.txt", "//depot/testArea/b.txt"],
+            files: [
+                {
+                    depotPath: "//depot/testArea/a.txt",
+                    localPath: "/workspace/a.txt",
+                },
+                {
+                    depotPath: "//depot/testArea/b.txt",
+                    localPath: "/workspace/b.txt",
+                },
+            ],
         });
 
         expect([...result]).to.deep.equal(["//depot/testArea/a.txt"]);
@@ -31,6 +40,28 @@ describe("getFilesDifferentFromShelved (integration)", () => {
             "//depot/testArea/a.txt@=10",
             "//depot/testArea/b.txt@=10",
         ]);
+    });
+
+    it("Handles depot paths in the output", async () => {
+        sinon
+            .stub(PerforceService, "execute")
+            .callsFake((_resource, _command, callback) => {
+                setImmediate(() => {
+                    callback(null, "//depot/testArea/a.txt#2 - /workspace/a.txt\n", "");
+                });
+            });
+
+        const result = await getFilesDifferentFromShelved(vscode.Uri.file("/tmp"), {
+            chnum: "10",
+            files: [
+                {
+                    depotPath: "//depot/testArea/a.txt",
+                    localPath: "/workspace/a.txt",
+                },
+            ],
+        });
+
+        expect([...result]).to.deep.equal(["//depot/testArea/a.txt"]);
     });
 
     it("Returns all paths if the diff command fails", async () => {
@@ -44,7 +75,10 @@ describe("getFilesDifferentFromShelved (integration)", () => {
 
         const result = await getFilesDifferentFromShelved(vscode.Uri.file("/tmp"), {
             chnum: "10",
-            depotPaths: ["//depot/a", "//depot/b"],
+            files: [
+                { depotPath: "//depot/a", localPath: "/workspace/a" },
+                { depotPath: "//depot/b", localPath: "/workspace/b" },
+            ],
         });
 
         expect([...result]).to.have.members(["//depot/a", "//depot/b"]);

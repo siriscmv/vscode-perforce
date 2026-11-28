@@ -326,7 +326,7 @@ export class StubPerforceModel {
     ): Promise<Set<string>> {
         // By default, assume every file differs from its shelved revision.
         // Individual tests can override this to simulate unchanged files.
-        return Promise.resolve(new Set(options.depotPaths));
+        return Promise.resolve(new Set(options.files.map((file) => file.depotPath)));
     }
 
     resolveFstat(_resource: vscode.Uri, options: p4.FstatOptions): Promise<FstatInfo[]> {

@@ -6,57 +6,66 @@ import {
     splitIntoLines,
 } from "../CommandUtils";
 
-export type ShelvedDiffOptions = {
-    chnum: string;
+export type ShelvedDiffFile = {
     /**
-     * Depot paths (without revisions) of the files to compare with the shelf
+     * Depot path without a revision
      */
-    depotPaths: string[];
+    depotPath: string;
+    /**
+     * Local workspace path, if known
+     */
+    localPath?: string;
 };
 
-function normalizePath(path: string) {
+export type ShelvedDiffOptions = {
+    chnum: string;
+    files: ShelvedDiffFile[];
+};
+
+export function normalizeDiffPath(path: string) {
     return Path.normalize(path).replace(/\\/g, "/").toLowerCase();
 }
 
+function stripRevision(path: string) {
+    // //depot/path#rev or //depot/path@=change
+    let result = path;
+    const hash = result.indexOf("#");
+    if (hash >= 0) {
+        result = result.slice(0, hash);
+    }
+    const shelveRev = result.indexOf("@=");
+    if (shelveRev >= 0) {
+        result = result.slice(0, shelveRev);
+    }
+    return result;
+}
+
 /**
- * Parses the output of `p4 diff -sa`, which contains a line per differing file.
- * Depending on the client / platform the line can contain depot paths, local paths,
- * or both, so collect every path-like token we can find.
+ * Parses the output of `p4 diff -sa`. On macOS / Linux this is normally a
+ * local workspace path per line, but some clients / platforms may output
+ * depot paths. Map local paths back to depot paths where possible.
  */
-function parseDiffOutput(output: string): Set<string> {
+function parseDiffOutput(output: string, localToDepot: Map<string, string>): Set<string> {
     const paths = new Set<string>();
     for (const rawLine of splitIntoLines(output)) {
-        const line = rawLine.trim().replace(/^====\s*/, "");
+        const line = rawLine
+            .trim()
+            .replace(/^====\s*/, "")
+            .replace(/\s*====$/, "");
         if (!line) {
             continue;
         }
-        const tokens = line.split(/\s+/);
-        const depotPaths = tokens
-            .filter((token) => token.startsWith("//"))
-            .map((token) => {
-                // //depot/path#rev or //depot/path@=change
-                let path = token;
-                const hash = path.indexOf("#");
-                if (hash >= 0) {
-                    path = path.slice(0, hash);
-                }
-                const shelveRev = path.indexOf("@=");
-                if (shelveRev >= 0) {
-                    path = path.slice(0, shelveRev);
-                }
-                return path;
-            });
-        if (depotPaths.length > 0) {
-            depotPaths.forEach((path) => paths.add(path));
+
+        const depotMatches = line.match(/\/\/[^\s#]+(?:#\d+)?/g);
+        if (depotMatches) {
+            depotMatches.forEach((match) => paths.add(stripRevision(match)));
             continue;
         }
-        for (const token of tokens) {
-            if (
-                token.startsWith("/") ||
-                /^[a-zA-Z]:[\\/]/.test(token) // windows drive letter
-            ) {
-                paths.add(normalizePath(token));
-            }
+
+        // Treat the whole line as a local path so paths containing spaces work
+        if (line.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(line)) {
+            const normalized = normalizeDiffPath(line);
+            paths.add(localToDepot.get(normalized) ?? normalized);
         }
     }
     return paths;
@@ -73,14 +82,21 @@ export async function getFilesDifferentFromShelved(
     resource: vscode.Uri,
     options: ShelvedDiffOptions
 ): Promise<Set<string>> {
-    if (options.depotPaths.length === 0) {
+    if (options.files.length === 0) {
         return new Set();
     }
 
-    const chunks = splitIntoChunks(options.depotPaths);
+    const localToDepot = new Map<string, string>();
+    for (const file of options.files) {
+        if (file.localPath) {
+            localToDepot.set(normalizeDiffPath(file.localPath), file.depotPath);
+        }
+    }
+
+    const chunks = splitIntoChunks(options.files);
     const outputs = await Promise.all(
-        chunks.map(async (paths) => {
-            const fileSpecs = paths.map((path) => `${path}@=${options.chnum}`);
+        chunks.map(async (files) => {
+            const fileSpecs = files.map((file) => `${file.depotPath}@=${options.chnum}`);
             try {
                 return await runPerforceCommandIgnoringStdErr(
                     resource,
@@ -90,10 +106,10 @@ export async function getFilesDifferentFromShelved(
                 );
             } catch {
                 // Don't hide files if the comparison fails
-                return paths.join("\n");
+                return files.map((file) => file.depotPath).join("\n");
             }
         })
     );
 
-    return parseDiffOutput(outputs.join("\n"));
+    return parseDiffOutput(outputs.join("\n"), localToDepot);
 }

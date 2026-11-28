@@ -1229,7 +1229,10 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
             }
             const differing = await p4.getFilesDifferentFromShelved(this._workspaceUri, {
                 chnum: change,
-                depotPaths: candidates.map((resource) => resource.depotPath),
+                files: candidates.map((resource) => ({
+                    depotPath: resource.depotPath,
+                    localPath: resource.underlyingUri?.fsPath,
+                })),
             });
             return candidates.filter((resource) => differing.has(resource.depotPath));
         });

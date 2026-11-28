@@ -432,7 +432,12 @@ describe("Model & ScmProvider modules (integration)", () => {
                 {},
                 {
                     chnum: "10",
-                    depotPaths: [basicFiles.shelveEdit().depotPath],
+                    files: [
+                        {
+                            depotPath: basicFiles.shelveEdit().depotPath,
+                            localPath: basicFiles.edit().localFile.fsPath,
+                        },
+                    ],
                 }
             );
 
