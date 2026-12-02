@@ -31,6 +31,7 @@ export class Resource implements SourceControlResourceState {
     private _fromEndRev?: string;
     private _isUnresolved: boolean;
     private _isReresolvable: boolean;
+    private _depotPath: string;
 
     get contextValue() {
         const keys: [boolean, string | undefined, string | undefined][] = [
@@ -112,10 +113,14 @@ export class Resource implements SourceControlResourceState {
         return this._underlyingUri;
     }
     /**
-     * A string representation of the depot path - this is needed because, on windows, the fsPath turns into backslashes
+     * The depot path exactly as reported by Perforce's fstat output.
+     *
+     * Perforce escapes special characters in depot paths (e.g. `@` becomes `%40`).
+     * Reconstructing the path from the URI can decode those escapes, so the
+     * original value must be kept for matching and for p4 command arguments.
      */
     get depotPath(): string {
-        return PerforceUri.getDepotPathFromDepotUri(this._uri);
+        return this._depotPath;
     }
     /**
      * The base file from which this file is pending integration - a depot path as a URI, including revision
@@ -186,6 +191,8 @@ export class Resource implements SourceControlResourceState {
     ) {
         this._statuses = GetStatuses(action);
         this._workingRevision = fstatInfo["workRev"] ?? fstatInfo["haveRev"] ?? "have"; // (files opened for branch probably have a workRev but no haveRev)
+        this._depotPath =
+            fstatInfo["depotFile"] || PerforceUri.getDepotPathFromDepotUri(_uri);
 
         if (this._isShelved) {
             // force a depot-like path as the resource URI, to sort them together in the tree

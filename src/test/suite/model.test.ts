@@ -114,6 +114,22 @@ describe("Model & ScmProvider modules (integration)", () => {
                 operation: Status.ADD,
             };
         },
+        escapedAt: () => {
+            return {
+                localFile: getLocalFile(workspaceUri, "testFolder", "escaped@file.txt"),
+                depotPath: "//depot/testArea/testFolder/escaped%40file.txt",
+                depotRevision: 2,
+                operation: Status.EDIT,
+            };
+        },
+        shelveEscapedAt: () => {
+            return {
+                localFile: getLocalFile(workspaceUri, "testFolder", "escaped@file.txt"),
+                depotPath: "//depot/testArea/testFolder/escaped%40file.txt",
+                depotRevision: 1,
+                operation: Status.EDIT,
+            };
+        },
         moveAdd: () => {
             return {
                 localFile: getLocalFile(workspaceUri, "testFolder", "moved.txt"),
@@ -542,6 +558,45 @@ describe("Model & ScmProvider modules (integration)", () => {
             expect(instance.resources[1].resourceStates).to.be.resources([
                 basicFiles.edit(),
                 basicFiles.add(),
+            ]);
+        });
+        it("Matches escaped depot paths between open and shelved files", async () => {
+            sinon
+                .stub(configAccessor, "scmFileChangesBase")
+                .get(() => ScmFileChangesBase.SHELVED);
+            stubModel.getFilesDifferentFromShelved.resolves(
+                new Set([basicFiles.escapedAt().depotPath])
+            );
+            stubModel.changelists = [
+                {
+                    chnum: "16",
+                    description: "escaped depot path",
+                    files: [basicFiles.escapedAt()],
+                    shelvedFiles: [basicFiles.shelveEscapedAt()],
+                },
+            ];
+
+            await instance.Initialize();
+
+            // The escaped depot path from fstat must be used for the diff, not a
+            // path reconstructed from the URI (which decodes %40 to @)
+            expect(stubModel.getFilesDifferentFromShelved).to.have.been.calledWithMatch(
+                {},
+                {
+                    chnum: "16",
+                    files: [
+                        {
+                            depotPath: basicFiles.escapedAt().depotPath,
+                            localPath: basicFiles.escapedAt().localFile.fsPath,
+                        },
+                    ],
+                }
+            );
+
+            expect(instance.resources).to.have.lengthOf(2);
+            expect(instance.resources[1].id).to.equal("pending:16");
+            expect(instance.resources[1].resourceStates).to.be.resources([
+                basicFiles.escapedAt(),
             ]);
         });
         it("Uses the shelved diff command when shelved base mode is active", async () => {
