@@ -597,7 +597,7 @@ export class PerforceSCMProvider {
             {
                 label: "Shelved revision",
                 description:
-                    "Show only workspace files that differ from the shelved revision, and diff against the shelf",
+                    "Show only workspace files that differ from the shelved revision, and diff against the shelf. Files without a shelved revision are still shown",
                 value: ScmFileChangesBase.SHELVED,
             },
         ];

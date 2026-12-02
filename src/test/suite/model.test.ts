@@ -441,12 +441,15 @@ describe("Model & ScmProvider modules (integration)", () => {
                 }
             );
 
-            // The default changelist has no shelf, so it is hidden
-            expect(instance.resources).to.have.lengthOf(1);
-            expect(instance.resources[0].id).to.equal("pending:10");
-            expect(instance.resources[0].label).to.equal("#10: shelved base changelist");
-            expect(instance.resources[0].resourceStates).to.be.resources([
+            // The file without a shelved revision still shows its local changes
+            expect(instance.resources).to.have.lengthOf(2);
+            expect(instance.resources[0].id).to.equal("default");
+            expect(instance.resources[0].resourceStates).to.be.resources([]);
+            expect(instance.resources[1].id).to.equal("pending:10");
+            expect(instance.resources[1].label).to.equal("#10: shelved base changelist");
+            expect(instance.resources[1].resourceStates).to.be.resources([
                 basicFiles.edit(),
+                basicFiles.add(),
             ]);
         });
         it("Hides files that match the shelved revision", async () => {
@@ -465,9 +468,12 @@ describe("Model & ScmProvider modules (integration)", () => {
 
             await instance.Initialize();
 
-            expect(instance.resources).to.have.lengthOf(0);
+            // Only the (empty) default changelist group remains
+            expect(instance.resources).to.have.lengthOf(1);
+            expect(instance.resources[0].id).to.equal("default");
+            expect(instance.resources[0].resourceStates).to.be.resources([]);
         });
-        it("Hides files without a shelved counterpart in shelved base mode", async () => {
+        it("Shows local changes for files without a shelved counterpart", async () => {
             sinon
                 .stub(configAccessor, "scmFileChangesBase")
                 .get(() => ScmFileChangesBase.SHELVED);
@@ -483,7 +489,60 @@ describe("Model & ScmProvider modules (integration)", () => {
             await instance.Initialize();
 
             expect(stubModel.getFilesDifferentFromShelved).not.to.have.been.called;
-            expect(instance.resources).to.have.lengthOf(0);
+            expect(instance.resources).to.have.lengthOf(2);
+            expect(instance.resources[0].id).to.equal("default");
+            expect(instance.resources[0].resourceStates).to.be.resources([]);
+            expect(instance.resources[1].id).to.equal("pending:12");
+            expect(instance.resources[1].resourceStates).to.be.resources([
+                basicFiles.edit(),
+                basicFiles.add(),
+            ]);
+        });
+        it("Shows default changelist local changes in shelved base mode", async () => {
+            sinon
+                .stub(configAccessor, "scmFileChangesBase")
+                .get(() => ScmFileChangesBase.SHELVED);
+            const defaultFile = basicFiles.add();
+            stubModel.changelists = [
+                {
+                    chnum: "default",
+                    description: "default changelist",
+                    files: [defaultFile],
+                },
+            ];
+
+            await instance.Initialize();
+
+            expect(stubModel.getFilesDifferentFromShelved).not.to.have.been.called;
+            expect(instance.resources).to.have.lengthOf(1);
+            expect(instance.resources[0].id).to.equal("default");
+            expect(instance.resources[0].resourceStates).to.be.resources([defaultFile]);
+        });
+        it("Shows a mix of differing, matching, and unshelved files", async () => {
+            sinon
+                .stub(configAccessor, "scmFileChangesBase")
+                .get(() => ScmFileChangesBase.SHELVED);
+            stubModel.getFilesDifferentFromShelved.resolves(
+                new Set([basicFiles.shelveEdit().depotPath])
+            );
+            stubModel.changelists = [
+                {
+                    chnum: "15",
+                    description: "mixed since shelf",
+                    files: [basicFiles.edit(), basicFiles.delete(), basicFiles.add()],
+                    shelvedFiles: [basicFiles.shelveEdit(), basicFiles.shelveDelete()],
+                },
+            ];
+
+            await instance.Initialize();
+
+            // The deletion matches its shelf, so only the other two files are shown
+            expect(instance.resources).to.have.lengthOf(2);
+            expect(instance.resources[1].id).to.equal("pending:15");
+            expect(instance.resources[1].resourceStates).to.be.resources([
+                basicFiles.edit(),
+                basicFiles.add(),
+            ]);
         });
         it("Uses the shelved diff command when shelved base mode is active", async () => {
             const base = {

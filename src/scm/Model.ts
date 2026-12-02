@@ -1212,31 +1212,45 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
 
     /**
      * Filters the open resources down to those that differ from the shelved
-     * revision in their changelist. Files without a shelved counterpart are
-     * excluded.
+     * revision in their changelist. Files without a shelved counterpart have no
+     * shelf to compare against, so their local changes are always shown.
      */
     private async getOpenResourcesChangedSinceShelved(
         openResources: Resource[],
         shelvedPathsByChange: Map<string, Set<string>>
     ): Promise<Resource[]> {
-        const promises = [...shelvedPathsByChange].map(async ([change, shelvedPaths]) => {
-            const candidates = openResources.filter(
-                (resource) =>
-                    resource.change === change && shelvedPaths.has(resource.depotPath)
-            );
-            if (candidates.length === 0) {
-                return [];
+        const candidatesByChange = new Map<string, Resource[]>();
+        for (const resource of openResources) {
+            if (!shelvedPathsByChange.get(resource.change)?.has(resource.depotPath)) {
+                // No shelf for this file, so there is nothing to hide
+                continue;
             }
-            const differing = await p4.getFilesDifferentFromShelved(this._workspaceUri, {
-                chnum: change,
-                files: candidates.map((resource) => ({
-                    depotPath: resource.depotPath,
-                    localPath: resource.underlyingUri?.fsPath,
-                })),
-            });
-            return candidates.filter((resource) => differing.has(resource.depotPath));
-        });
-        return (await Promise.all(promises)).flat();
+            let candidates = candidatesByChange.get(resource.change);
+            if (!candidates) {
+                candidates = [];
+                candidatesByChange.set(resource.change, candidates);
+            }
+            candidates.push(resource);
+        }
+
+        const differingByChange = await Promise.all(
+            [...candidatesByChange].map(([change, candidates]) =>
+                p4.getFilesDifferentFromShelved(this._workspaceUri, {
+                    chnum: change,
+                    files: candidates.map((resource) => ({
+                        depotPath: resource.depotPath,
+                        localPath: resource.underlyingUri?.fsPath,
+                    })),
+                })
+            )
+        );
+        const differing = new Set(differingByChange.flatMap((paths) => [...paths]));
+
+        return openResources.filter(
+            (resource) =>
+                !shelvedPathsByChange.get(resource.change)?.has(resource.depotPath) ||
+                differing.has(resource.depotPath)
+        );
     }
 
     private makeResourceForOpenFile(fstatInfo: FstatInfo): Resource | undefined {
@@ -1381,27 +1395,22 @@ export class Model implements Disposable, vscode.FileDecorationProvider {
             this.clean();
         }
 
-        if (this._config.scmFileChangesBase === ScmFileChangesBase.SHELVED) {
-            // The default changelist cannot be shelved, so there is nothing to show
-            // when displaying workspace changes against the shelf.
-            this._defaultGroup?.dispose();
-            this._defaultGroup = undefined;
-        } else {
-            if (!this._defaultGroup) {
-                this._defaultGroup = this._sourceControl.createResourceGroup(
-                    "default",
-                    "Default Changelist"
-                ) as ResourceGroup;
-                this._defaultGroup.isDefault = true;
-                this._defaultGroup.model = this;
-                this._defaultGroup.chnum = "default";
-            }
-
-            this._defaultGroup.resourceStates = resources.filter(
-                (resource): resource is Resource =>
-                    !!resource && resource.change === "default"
-            );
+        if (!this._defaultGroup) {
+            this._defaultGroup = this._sourceControl.createResourceGroup(
+                "default",
+                "Default Changelist"
+            ) as ResourceGroup;
+            this._defaultGroup.isDefault = true;
+            this._defaultGroup.model = this;
+            this._defaultGroup.chnum = "default";
         }
+
+        // The default changelist cannot be shelved, so in shelved base mode all of
+        // its local changes are still shown.
+        this._defaultGroup.resourceStates = resources.filter(
+            (resource): resource is Resource =>
+                !!resource && resource.change === "default"
+        );
 
         const arranged = this.arrangeResourcesByChangelist(changelists, resources);
 

@@ -320,7 +320,7 @@
                     ],
                     "enumDescriptions": [
                         "Diff workspace changes against the revision you last synced (default)",
-                        "Only show workspace files that differ from the shelved revision in their changelist, and diff them against that shelved revision"
+                        "Only show workspace files that differ from the shelved revision in their changelist (files without a shelved revision are still shown), and diff them against that shelved revision"
                     ],
                     "default": "have",
                     "description": "Controls which revision workspace files in the Source Control view are compared against"
