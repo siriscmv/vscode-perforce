@@ -41,9 +41,10 @@ function stripRevision(path: string) {
 }
 
 /**
- * Parses the output of `p4 diff -sa`. On macOS / Linux this is normally a
- * local workspace path per line, but some clients / platforms may output
- * depot paths. Map local paths back to depot paths where possible.
+ * Parses the output of `p4 diff -Od -ds`. The summary format emits a header
+ * line per differing file (for example
+ * `==== //depot/path#rev - /local/path ====`) followed by a count of the
+ * changes. Map local paths back to depot paths where possible.
  */
 function parseDiffOutput(output: string, localToDepot: Map<string, string>): Set<string> {
     const paths = new Set<string>();
@@ -75,6 +76,11 @@ function parseDiffOutput(output: string, localToDepot: Map<string, string>): Set
  * Returns the set of depot paths whose workspace content differs from the
  * shelved revision of the given changelist.
  *
+ * `-Od` limits the output to files that differ, and `-ds` reports a header
+ * for every differing file, including added files that have no synced
+ * revision (`-sa` only reports "file(s) not on client" for those). `-t`
+ * forces the comparison for filetypes that are not plain text.
+ *
  * If the command fails for a chunk of files, those files are assumed to be
  * different so that they are not hidden from the SCM view.
  */
@@ -101,7 +107,7 @@ export async function getFilesDifferentFromShelved(
                 return await runPerforceCommandIgnoringStdErr(
                     resource,
                     "diff",
-                    ["-sa", "-t", ...fileSpecs],
+                    ["-Od", "-ds", "-t", ...fileSpecs],
                     true
                 );
             } catch {
